@@ -135,7 +135,9 @@ public:
         {
             return true;
         }
-        if (abs(start_col - target_col) == 1 && target_row == start_row + forward_direction && board[target_row][target_col] != nullptr)
+
+        if (abs(start_col - target_col) == 1 && target_row == start_row + forward_direction &&
+            board[target_row][target_col] != nullptr && board[target_row][target_col]->GetTeam() != team)
         {
             return true;
         }
@@ -162,20 +164,6 @@ public:
 
         if (row_difference <= 1 && col_difference <= 1)
         {
-            return true;
-        }
-
-        if (row_difference == 0 && col_difference == 2)
-        {
-            int step = (target_col > start_col) ? 1 : -1;
-            int rook_column = (step == 1) ? 7 : 0;
-            for (int c = start_col + step; c != rook_column; c += step)
-            {
-                if (board[start_row][c] != nullptr)
-                {
-                    return false;
-                }
-            }
             return true;
         }
         return false;
@@ -243,9 +231,12 @@ public:
     // check if king is in check
     bool IsCheck(TeamColor turn)
     {
-        int king_row, king_col;
+        int king_row = -1, king_col = -1;
         PieceType king_type = (turn == WHTE) ? WHITE_KING : BLACK_KING;
         for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) if (board_matrix[r][c] && board_matrix[r][c]->GetKind() == king_type) { king_row = r; king_col = c; }
+
+        if (king_row == -1) return false; // Should not happen in real game
+
         TeamColor enemy_team = (turn == WHTE) ? BLCK : WHTE;
         for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++)
             if (board_matrix[r][c] && board_matrix[r][c]->GetTeam() == enemy_team && board_matrix[r][c]->IsAttacking(r, c, king_row, king_col, board_matrix)) return true;
@@ -262,6 +253,7 @@ public:
                 for (int target_row = 0; target_row < 8; target_row++) for (int target_col = 0; target_col < 8; target_col++)
                 {
                     if (board_matrix[target_row][target_col] && board_matrix[target_row][target_col]->GetTeam() == turn) continue;
+
                     if (board_matrix[r][c]->IsValidMove(r, c, target_row, target_col, board_matrix))
                     {
                         Piece* captured_piece = board_matrix[target_row][target_col];
@@ -280,9 +272,13 @@ public:
     {
         Piece* moving_piece = board_matrix[start_row][start_col];
         if (!moving_piece || moving_piece->GetTeam() != turn) { error_message = "Not your piece!"; return false; }
+
+        // Fix 1: Friendly Fire (Targeting own piece)
+        Piece* captured_piece = board_matrix[target_row][target_col];
+        if (captured_piece != nullptr && captured_piece->GetTeam() == turn) { error_message = "Cannot capture own piece!"; return false; }
+
         if (!moving_piece->IsValidMove(start_row, start_col, target_row, target_col, board_matrix)) { error_message = "Illegal move!"; return false; }
 
-        Piece* captured_piece = board_matrix[target_row][target_col];
         board_matrix[target_row][target_col] = board_matrix[start_row][start_col];
         board_matrix[start_row][start_col] = nullptr;
 
@@ -294,7 +290,7 @@ public:
             return false;
         }
 
-        // pawn promotion
+        // pawn promotion logic
         Piece* temp_piece = board_matrix[target_row][target_col];
         if ((temp_piece->GetKind() == WHITE_PAWN && target_row == 0) || (temp_piece->GetKind() == BLACK_PAWN && target_row == 7))
         {
@@ -359,25 +355,31 @@ int main()
         // process move on enter
         if (IsKeyPressed(KEY_ENTER) && (input_buffer.length() == 4 || input_buffer.length() == 5))
         {
-            int start_column = input_buffer[0] - 'a';
-            int start_row = 8 - (input_buffer[1] - '0');
-            int end_column = input_buffer[2] - 'a';
-            int end_row = 8 - (input_buffer[3] - '0');
+            int sc = input_buffer[0] - 'a';
+            int sr = 8 - (input_buffer[1] - '0');
+            int ec = input_buffer[2] - 'a';
+            int er = 8 - (input_buffer[3] - '0');
 
-            // get promotion choice if 5th char exists
-            char promo = (input_buffer.length() == 5) ? input_buffer[4] : 'q';
-
-            if (chess_game.AttemptMove(start_row, start_column, end_row, end_column, is_white_turn ? WHTE : BLCK, error_message, promo))
+            if (sc < 0 || sc > 7 || sr < 0 || sr > 7 || ec < 0 || ec > 7 || er < 0 || er > 7)
             {
-                is_white_turn = !is_white_turn;
-                error_message = "";
-                turn_label = is_white_turn ? "White's turn" : "Black's turn";
+                error_message = "Invalid Input!";
+            }
+            else
+            {
+                char promo = (input_buffer.length() == 5) ? input_buffer[4] : 'q';
+
+                if (chess_game.AttemptMove(sr, sc, er, ec, is_white_turn ? WHTE : BLCK, error_message, promo))
+                {
+                    is_white_turn = !is_white_turn;
+                    error_message = "";
+                    turn_label = is_white_turn ? "White's turn" : "Black's turn";
+                }
             }
             input_buffer = "";
         }
 
         // check for win
-        if (chess_game.IsCheckmate(is_white_turn ? WHTE : BLCK)) turn_label = "CHECKMATE!";
+        if (chess_game.IsCheckmate(is_white_turn ? WHTE : BLCK)) { turn_label = "CHECKMATE!"; }
 
         // drawing section
         BeginDrawing();
@@ -392,11 +394,9 @@ int main()
         {
             for (int c = 0; c < 8; c++)
             {
-                // draw squares
                 Color tile_color = ((r + c) % 2 == 0) ? color_light_square : color_dark_square;
                 DrawRectangle(board_start_x + c * cell_size, board_start_y + r * cell_size, cell_size, cell_size, tile_color);
 
-                // draw pieces
                 Piece* current_piece = chess_game.board_matrix[r][c];
                 if (current_piece)
                 {
@@ -406,24 +406,20 @@ int main()
             }
         }
 
-        // draw rank numbers
         for (int i = 0; i < 8; i++)
         {
             DrawText(to_string(8 - i).c_str(), board_start_x - 25, board_start_y + i * cell_size + 25, 20, LIGHTGRAY);
         }
 
-        // draw file letters
         const char* file_letters[] = { "a", "b", "c", "d", "e", "f", "g", "h" };
         for (int i = 0; i < 8; i++)
         {
             DrawText(file_letters[i], board_start_x + i * cell_size + 30, board_start_y + 8 * cell_size + 10, 20, LIGHTGRAY);
         }
 
-        // draw info panel
         DrawText(turn_label.c_str(), 650, 50, 28, WHITE);
         DrawText("Command:", 650, 110, 20, LIGHTGRAY);
 
-        // draw input box
         DrawRectangle(650, 140, 180, 55, BLACK);
         DrawRectangleLines(650, 140, 180, 55, GRAY);
         DrawText(input_buffer.c_str(), 670, 150, 40, GREEN);
